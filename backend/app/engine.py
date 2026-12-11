@@ -139,7 +139,7 @@ def submit(conn, org_id, company_id, txn_type: str, data: dict, *, source: str, 
     """Idempotently record a transaction. Returns (transaction, created)."""
     model = validate(txn_type, data)
     # A test transaction is how a company is checked before it is activated.
-    company = active_company(conn, company_id, require_active=source != "test")
+    company = active_company(conn, company_id, require_active=source not in ("test", "web"))
     if txn_type not in company["modules"]:
         raise HTTPException(409, f"The '{txn_type}' module is not enabled for this company")
     payload = model.model_dump(mode="json")
@@ -267,7 +267,9 @@ def complete_job(conn, connector, job_id, ok: bool, retryable: bool, message: st
             name = txn["payload"]["name"]
             conn.execute("INSERT INTO tally_ledgers VALUES (%s,%s,%s,%s) ON CONFLICT (company_id, name) DO NOTHING",
                          (connector.org_id, job["company_id"], name, txn["payload"]["group"]))
-            conn.execute("INSERT INTO mappings (org_id, company_id, kind, source_key, target, approved_at) "
+            # Only customers and suppliers become party mappings when added from the website.
+            if txn["source"] != "web" or txn["payload"]["group"].startswith("Sundry"):
+                conn.execute("INSERT INTO mappings (org_id, company_id, kind, source_key, target, approved_at) "
                          "VALUES (%s,%s,'party',%s,%s,now()) ON CONFLICT (company_id, kind, source_key) DO NOTHING",
                          (connector.org_id, job["company_id"], name, name))
             revisit_unmapped(conn, job["company_id"])

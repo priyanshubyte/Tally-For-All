@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "../lib/api";
-import { Badge, Table, useAction, useLoad } from "../lib/ui";
+import { Badge, Status, Table, useAction, useLoad } from "../lib/ui";
 
 export const KINDS: Record<string, string> = {
   party: "Customer / supplier", sales_account: "Sales account", tax: "Tax", bank_cash: "Bank / cash",
@@ -28,6 +28,37 @@ function suggest(row: Preset, ledgers: { name: string; parent: string }[]): stri
   if (row.kind === "tax") return ledgers.find((l) => l.name.toLowerCase().includes(key))?.name ?? "";
   if (row.kind === "bank_cash") return inGroup(key.includes("cash") ? "Cash-in-Hand" : "Bank Accounts") ?? "";
   return "";
+}
+
+const GROUPS = [["Sundry Debtors", "Customer"], ["Sundry Creditors", "Supplier"], ["Sales Accounts", "Sales"],
+  ["Purchase Accounts", "Purchase"], ["Duties & Taxes", "Tax"], ["Bank Accounts", "Bank"], ["Cash-in-Hand", "Cash"]];
+
+function NewLedger({ companyId }: { companyId: string }) {
+  const [name, setName] = useState("");
+  const [group, setGroup] = useState("Sundry Debtors");
+  const [txnId, setTxnId] = useState("");
+  const txn = useLoad<any>(() => (txnId ? api(`portal/transactions/${txnId}`) : Promise.resolve(null)), [txnId], 3000);
+  const action = useAction();
+  return (
+    <form className="stack" onSubmit={(e) => {
+      e.preventDefault();
+      action.run(async () => {
+        setTxnId((await api(`portal/companies/${companyId}/ledgers`, "POST", { name, group })).id);
+        setName("");
+      });
+    }}>
+      <b>Missing a ledger? Create it in Tally from here</b>
+      {action.note}
+      <div className="row">
+        <label>Ledger name<input required value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label>What is it?
+          <select value={group} onChange={(e) => setGroup(e.target.value)}>
+            {GROUPS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <button disabled={action.busy}>Create in Tally</button>
+      </div>
+      {txn.data && <p className="muted">{txn.data.payload?.name}: <Status value={txn.data.status} /> {txn.data.status_detail}</p>}
+    </form>
+  );
 }
 
 export function MappingEditor({ companyId, presets = [], onSaved }: {
@@ -59,6 +90,8 @@ export function MappingEditor({ companyId, presets = [], onSaved }: {
     <div className="stack">
       {action.note}
       {ledgers.data?.length === 0 && <p className="muted">Reading ledgers from Tally…</p>}
+      {!!ledgers.data?.length && <p className="muted">{ledgers.data.length} ledgers from Tally. New ones appear here
+        within a few seconds.</p>}
       <Table columns={["Your application sends", "Type", "Tally ledger", "Status", ""]}
         empty="No mappings yet. Add one below, or send a transaction and its missing names will appear here."
         rows={saved.data && rows.map((r) => {
@@ -98,6 +131,8 @@ export function MappingEditor({ companyId, presets = [], onSaved }: {
         </label>
         <button>Add row</button>
       </form>
+      <hr />
+      <NewLedger companyId={companyId} />
     </div>
   );
 }

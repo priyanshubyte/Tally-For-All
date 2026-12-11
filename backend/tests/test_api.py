@@ -361,3 +361,14 @@ def test_reinstalling_on_the_same_computer_keeps_the_company():
     company = t.get("/api/portal/companies")[0]
     assert (company["id"], company["connector_id"], company["active"]) == (t.company, paired["connector_id"], True)
     assert client.get("/api/connector/jobs", headers=t.k).status_code == 401
+
+
+def test_ledgers_refresh_while_viewed_and_can_be_created_from_the_website(monkeypatch):
+    from app.routers import portal
+    t = Tenant(activate=False)
+    monkeypatch.setattr(portal, "LEDGER_REFRESH_SECONDS", 0)
+    t.get(f"/api/portal/companies/{t.company}/ledgers")
+    t.get(f"/api/portal/companies/{t.company}/ledgers")
+    assert [j["kind"] for j in t.jobs()] == ["list_ledgers"]
+    t.ok(t.post(f"/api/portal/companies/{t.company}/ledgers", {"name": "Web Sales", "group": "Sales Accounts"}))
+    assert [j["kind"] for j in t.jobs()] == ["post_ledger"]

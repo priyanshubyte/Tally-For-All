@@ -188,9 +188,51 @@ def refresh_ledgers(company_id: str, m: Member = Depends(require("read"))):
     return {"ok": True}
 
 
+LEDGER_REFRESH_SECONDS = 8
+
+
+def _keep_ledgers_fresh(conn, org_id, company_id):
+    """Tally cannot push changes, so ledgers are read again while someone is looking at them."""
+    company = db.one(conn, "SELECT c.* FROM tally_companies c JOIN connectors k ON k.id = c.connector_id "
+                           f"WHERE c.id::text = %s AND k.revoked_at IS NULL AND k.last_seen_at > now() - "
+                           f"interval '{ONLINE_SECONDS} seconds' AND k.tally_reachable AND "
+                           "k.open_companies @> jsonb_build_array(jsonb_build_object('name', c.name)) "
+                           "AND (c.ledgers_synced_at IS NULL OR c.ledgers_synced_at < now() - "
+                           "make_interval(secs => %s))", (company_id, LEDGER_REFRESH_SECONDS))
+    if not company:
+        return
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 2))", (str(company["id"]),))
+    waiting = db.many(conn, "UPDATE connector_jobs SET available_at = LEAST(available_at, now()) "
+                            "WHERE company_id = %s AND kind = 'list_ledgers' AND status IN ('queued','leased') "
+                            "RETURNING id", (company["id"],))
+    if waiting:
+        return
+    conn.execute("DELETE FROM connector_jobs WHERE company_id = %s AND kind = 'list_ledgers' "
+                 "AND status IN ('done','failed')", (company["id"],))
+    _queue_ledger_sync(conn, org_id, company)
+
+
+class NewLedger(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    group: Literal["Sundry Debtors", "Sundry Creditors", "Sales Accounts", "Purchase Accounts",
+                   "Duties & Taxes", "Bank Accounts", "Cash-in-Hand"]
+
+
+@router.post("/companies/{company_id}/ledgers", status_code=201)
+def create_ledger(company_id: str, body: NewLedger, m: Member = Depends(require("accounting"))):
+    """Pressing the button on the website is the approval."""
+    with db.tx(m.org_id) as conn:
+        data = {"external_id": f"web-{secrets.token_hex(8)}", "name": body.name.strip(), "group": body.group}
+        txn, _ = engine.submit(conn, m.org_id, company_id, "ledger", data, source="web", actor=_actor(m),
+                               force_approval=True)
+        engine.approve(conn, m.org_id, txn["id"], _actor(m))
+    return {"id": str(txn["id"])}
+
+
 @router.get("/companies/{company_id}/ledgers")
 def ledgers(company_id: str, m: Member = Depends(require("read"))):
     with db.tx(m.org_id) as conn:
+        _keep_ledgers_fresh(conn, m.org_id, company_id)
         return db.many(conn, "SELECT name, parent FROM tally_ledgers WHERE company_id::text = %s ORDER BY name",
                        (company_id,))
 
