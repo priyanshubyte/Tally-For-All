@@ -95,11 +95,14 @@ for (const [route, title] of pages) {
   ok(`page ${route}`);
 }
 
-await page.goto(`${BASE}/#/marketplace`);
-await page.getByLabel("What is in the file").selectOption("receipt");
+await page.goto(`${BASE}/#/upload`);
+await page.getByRole("button", { name: /Money received/ }).click();
 await page.locator('input[type="file"]').setInputFiles({ name: "r.csv", mimeType: "text/csv",
-  buffer: Buffer.from("external_id,date,party,account,amount\nUI-R1,2026-04-01,Acme,bank,5\n") });
-await button("Import").click();
+  buffer: Buffer.from("Bill No,Date,Customer Name,Amount\nUI-R1,01/04/2026,Acme,\"1,005\"\n") });
+await button("Preview").click();
+await page.getByText("1 of 1 rows are ready.").waitFor();
+await page.screenshot({ path: `${SHOTS}/upload.png`, fullPage: true });
+await button("Send 1 to Tally").click();
 await page.getByText("1 of 1 rows accepted.").waitFor();
 ok("CSV import through the browser");
 

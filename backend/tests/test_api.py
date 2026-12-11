@@ -372,3 +372,19 @@ def test_ledgers_refresh_while_viewed_and_can_be_created_from_the_website(monkey
     assert [j["kind"] for j in t.jobs()] == ["list_ledgers"]
     t.ok(t.post(f"/api/portal/companies/{t.company}/ledgers", {"name": "Web Sales", "group": "Sales Accounts"}))
     assert [j["kind"] for j in t.jobs()] == ["post_ledger"]
+
+
+def test_a_users_own_spreadsheet_can_be_matched_previewed_and_sent():
+    t = Tenant()
+    sheet = b"Bill No,Bill Date,Customer,Taxable Value,CGST,Total\nB-1,01/04/2026,Acme,\"1,000.00\",90,1090\n"
+    file = {"file": ("bills.csv", sheet, "text/csv")}
+    found = t.ok(client.post("/api/portal/import/columns", headers=t.h, files=file))
+    assert found["columns"][0] == "Bill No"
+    columns = {"voucher_number": "Bill No", "date": "Bill Date", "party": "Customer", "total": "Total",
+               "taxable_amount": "Taxable Value", "sales_account": "=sales", "tax1": "=CGST", "tax1_amount": "CGST"}
+    form = {"company_id": t.company, "type": "sales_invoice", "field_map": json.dumps(columns)}
+    seen = t.ok(client.post("/api/portal/import", headers=t.h, files=file, data={**form, "dry_run": "true"}))
+    assert seen["results"][0]["data"]["date"] == "2026-04-01" and seen["results"][0]["data"]["total"] == "1090"
+    first = t.ok(client.post("/api/portal/import", headers=t.h, files=file, data=form))["results"][0]
+    again = t.ok(client.post("/api/portal/import", headers=t.h, files=file, data=form))["results"][0]
+    assert first["ok"] and again["duplicate"] and again["id"] == first["id"]

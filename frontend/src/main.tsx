@@ -5,6 +5,7 @@ import { Alert, Card, useAction, useLoad } from "./lib/ui";
 import { Settings, Subscription, Team } from "./pages/account";
 import { ApiKeys, Docs, Marketplace, Webhooks } from "./pages/develop";
 import { Onboarding } from "./pages/onboarding";
+import { Upload } from "./pages/upload";
 import { Companies, Connectors, Dashboard, Failed, Mappings, Sync, Transactions } from "./pages/operate";
 import "./styles.css";
 
@@ -118,7 +119,7 @@ function CreateOrganisation({ onDone }: { onDone: () => void }) {
 }
 
 const MENU: [string, [string, string, () => ReactNode][]][] = [
-  ["Operate", [["dashboard", "Dashboard", Dashboard], ["onboarding", "Setup", Onboarding],
+  ["Operate", [["dashboard", "Dashboard", Dashboard], ["onboarding", "Setup", Onboarding], ["upload", "Upload Excel", Upload],
     ["companies", "Tally companies", Companies], ["connectors", "Connectors", Connectors], ["mappings", "Mapping", Mappings],
     ["sync", "Synchronisation", Sync], ["transactions", "Transactions", Transactions], ["failed", "Failed and retries", Failed]]],
   ["Integrate", [["marketplace", "Integrations", Marketplace], ["api-keys", "API credentials", ApiKeys],

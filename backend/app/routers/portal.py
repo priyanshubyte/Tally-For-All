@@ -3,7 +3,8 @@ import csv
 import io
 import json
 import secrets
-from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
+from datetime import datetime, date, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
@@ -369,13 +370,36 @@ def _cell(value) -> str:
     return str(value).strip()
 
 
-def row_to_data(txn_type: str, row: dict, field_map: dict) -> dict:
-    """Build a transaction from a flat row. field_map is {our field: their column}."""
-    def get(name):
-        value = row.get(field_map.get(name, name))
-        return None if value in (None, "") else value
+DATE_FORMATS = ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y", "%d-%b-%Y", "%d-%b-%y", "%d/%m/%y")
+AMOUNTS = ("total", "taxable_amount", "amount", "tax1_amount", "tax2_amount", "tax3_amount")
 
-    data = {"external_id": get("external_id")}
+
+def _tidy(name: str, value: str) -> str:
+    """Accept the way people usually type dates (day first) and amounts."""
+    if name == "date":
+        for pattern in DATE_FORMATS:
+            try:
+                return datetime.strptime(value, pattern).date().isoformat()
+            except ValueError:
+                pass
+    if name in AMOUNTS:
+        return value.replace(",", "").replace("\u20b9", "").strip()
+    return value
+
+
+def row_to_data(txn_type: str, row: dict, field_map: dict) -> dict:
+    """Build a transaction from a flat row. field_map is {our field: their column, or "=same for every row"}."""
+    def get(name):
+        column = field_map.get(name, name)
+        value = column[1:] if column.startswith("=") else row.get(column)
+        if value in (None, ""):
+            return None
+        return _tidy(name, value) if isinstance(value, str) else value
+
+    # Without an id column, the bill number or else the row's own content identifies it, so a second upload
+    # of the same file is recognised.
+    data = {"external_id": get("external_id") or get("voucher_number")
+            or "row-" + sha256(json.dumps(row, sort_keys=True, default=str))[:24]}
     if txn_type == "ledger":
         for f in ("name", "group", "gstin", "state", "address", "email", "phone"):
             if get(f) is not None:
@@ -385,10 +409,21 @@ def row_to_data(txn_type: str, row: dict, field_map: dict) -> dict:
         if get(f) is not None:
             data[f] = get(f)
     if txn_type == "sales_invoice":
-        data["total"] = get("total")
-        data["lines"] = [{"account": get("sales_account"), "amount": get("taxable_amount")}]
-        data["taxes"] = [{"tax": name, "amount": get(f"tax{i}_amount")}
-                         for i in (1, 2, 3) if (name := get(f"tax{i}")) is not None]
+        taxes = [{"tax": name, "amount": amount} for i in (1, 2, 3)
+                 if (name := get(f"tax{i}")) is not None
+                 and (amount := get(f"tax{i}_amount")) not in (None, "0", "0.00")]
+        total, taxable = get("total"), get("taxable_amount")
+        try:  # either figure can be worked out from the other and the taxes
+            tax_sum = sum(Decimal(str(t["amount"])) for t in taxes)
+            if taxable is None and total is not None:
+                taxable = str(Decimal(str(total)) - tax_sum)
+            if total is None and taxable is not None:
+                total = str(Decimal(str(taxable)) + tax_sum)
+        except InvalidOperation:
+            pass
+        data["total"] = total
+        data["lines"] = [{"account": get("sales_account"), "amount": taxable}]
+        data["taxes"] = taxes
     else:
         data["account"] = get("account")
         data["amount"] = get("amount")
@@ -397,28 +432,54 @@ def row_to_data(txn_type: str, row: dict, field_map: dict) -> dict:
     return data
 
 
-@router.post("/import")
-def import_file(company_id: str = Form(...), type: models.TxnType = Form(...), field_map: str = Form("{}"),
-                file: UploadFile = File(...), m: Member = Depends(require("accounting"))):
-    rate_limit(f"import:{m.org_id}", 10)
+def _read_upload(file: UploadFile) -> list[dict]:
     raw = file.file.read(MAX_UPLOAD + 1)
     if len(raw) > MAX_UPLOAD:
         raise HTTPException(413, "Files up to 2 MB are supported")
+    rows = read_table(file.filename or "", raw)
+    if len(rows) > MAX_ROWS:
+        raise HTTPException(413, f"Import at most {MAX_ROWS} rows at a time")
+    return rows
+
+
+@router.post("/import/columns")
+def import_columns(file: UploadFile = File(...), m: Member = Depends(require("accounting"))):
+    rate_limit(f"columns:{m.org_id}", 30)
+    rows = _read_upload(file)
+    if not rows:
+        raise HTTPException(422, "The file has headings but no rows, or is empty")
+    return {"columns": [c for c in rows[0] if c], "total": len(rows)}
+
+
+@router.post("/import")
+def import_file(dry_run: bool = Form(False), company_id: str = Form(...), type: models.TxnType = Form(...), field_map: str = Form("{}"),
+                file: UploadFile = File(...), m: Member = Depends(require("accounting"))):
+    rate_limit(f"{'preview' if dry_run else 'import'}:{m.org_id}", 30 if dry_run else 10)
     try:
         mapping = json.loads(field_map)
         assert isinstance(mapping, dict) and all(isinstance(v, str) for v in mapping.values())
     except (ValueError, AssertionError):
         raise HTTPException(422, "Column mapping is not valid")
-    rows = read_table(file.filename or "", raw)
-    if len(rows) > MAX_ROWS:
-        raise HTTPException(413, f"Import at most {MAX_ROWS} rows at a time")
+    rows = _read_upload(file)
     results = []
+    seen: dict[str, int] = {}
     for number, row in enumerate(rows, start=2):
         try:
+            data = row_to_data(type, row, mapping)
+            # Two identical rows in one file are two entries, not a duplicate.
+            if data["external_id"].startswith("row-"):
+                seen[data["external_id"]] = seen.get(data["external_id"], 0) + 1
+                if seen[data["external_id"]] > 1:
+                    data["external_id"] += f"-{seen[data['external_id']]}"
+            if dry_run:
+                checked = engine.validate(type, data).model_dump(mode="json")
+                results.append({"row": number, "ok": True, "data": checked})
+                continue
             with db.tx(m.org_id) as conn:  # one transaction per row, so good rows are kept
-                txn, created = engine.submit(conn, m.org_id, company_id, type, row_to_data(type, row, mapping),
+                txn, created = engine.submit(conn, m.org_id, company_id, type, data,
                                              source="import", actor=_actor(m))
-            results.append({"row": number, "ok": True, "status": txn["status"], "duplicate": not created})
+            results.append({"row": number, "ok": True, "id": str(txn["id"]), "status": txn["status"],
+                            "duplicate": not created})
         except HTTPException as e:
             results.append({"row": number, "ok": False, "error": e.detail})
     return {"total": len(rows), "accepted": sum(r["ok"] for r in results), "results": results}

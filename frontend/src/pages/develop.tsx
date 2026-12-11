@@ -1,6 +1,6 @@
-import { FormEvent, useState } from "react";
+import { useState } from "react";
 import { api } from "../lib/api";
-import { Alert, Badge, Card, Page, Status, Table, TYPE_NAMES, useAction, useLoad, when } from "../lib/ui";
+import { Alert, Badge, Card, Page, Table, TYPE_NAMES, useAction, useLoad, when } from "../lib/ui";
 import { MappingEditor, Preset } from "./mapping";
 import { useCompanyChoice } from "./operate";
 
@@ -13,62 +13,6 @@ const JEWELLERY: Preset[] = [
   ...["cash", "bank", "upi"].map((k) => ({ kind: "bank_cash", source_key: k })),
 ];
 
-const COLUMNS: Record<string, string[]> = {
-  ledger: ["external_id", "name", "group", "gstin", "state", "address", "email", "phone"],
-  sales_invoice: ["external_id", "date", "voucher_number", "party", "sales_account", "taxable_amount", "tax1", "tax1_amount", "tax2", "tax2_amount", "total", "narration"],
-  receipt: ["external_id", "date", "voucher_number", "party", "account", "amount", "reference", "narration"],
-  payment: ["external_id", "date", "voucher_number", "party", "account", "amount", "reference", "narration"],
-};
-
-function FileImport() {
-  const choice = useCompanyChoice();
-  const [type, setType] = useState("sales_invoice");
-  const [file, setFile] = useState<File>();
-  const [fieldMap, setFieldMap] = useState<Record<string, string>>({});
-  const [result, setResult] = useState<any>();
-  const action = useAction();
-  const template = "data:text/csv;charset=utf-8," + encodeURIComponent(COLUMNS[type].join(",") + "\n");
-
-  const send = (e: FormEvent) => {
-    e.preventDefault();
-    const form = new FormData();
-    form.set("company_id", choice.id);
-    form.set("type", type);
-    form.set("field_map", JSON.stringify(Object.fromEntries(Object.entries(fieldMap).filter(([, v]) => v))));
-    form.set("file", file!);
-    action.run(async () => setResult(await api("portal/import", "POST", form)));
-  };
-
-  return (
-    <Card title="Import a CSV or Excel file">
-      <form className="stack" onSubmit={send}>
-        <div className="row">
-          <label>Company{choice.picker || <select disabled><option>None connected</option></select>}</label>
-          <label>What is in the file
-            <select value={type} onChange={(e) => { setType(e.target.value); setFieldMap({}); }}>
-              {Object.entries(TYPE_NAMES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select></label>
-          <label>File (.csv or .xlsx, up to 500 rows)
-            <input type="file" accept=".csv,.xlsx" required onChange={(e) => setFile(e.target.files?.[0])} /></label>
-          <button className="primary" disabled={!choice.id || !file || action.busy}>Import</button>
-        </div>
-        <a href={template} download={`${type}-template.csv`}>Download the {TYPE_NAMES[type].toLowerCase()} template</a>
-        <details>
-          <summary>My columns have different names</summary>
-          <div className="row">{COLUMNS[type].map((c) =>
-            <label key={c}>{c}<input placeholder={c} value={fieldMap[c] ?? ""} onChange={(e) => setFieldMap({ ...fieldMap, [c]: e.target.value })} /></label>)}</div>
-        </details>
-      </form>
-      {action.note}
-      {result && <>
-        <Alert kind={result.accepted === result.total ? "good" : "warn"}>{result.accepted} of {result.total} rows accepted.</Alert>
-        <Table columns={["Row", "Result"]} rows={result.results.map((r: any) => [r.row,
-          r.ok ? <><Status value={r.status} />{r.duplicate && " (already imported)"}</> : <Badge kind="bad">{r.error}</Badge>])} />
-      </>}
-    </Card>
-  );
-}
-
 export function Marketplace() {
   const choice = useCompanyChoice();
   const [template, setTemplate] = useState(false);
@@ -76,7 +20,7 @@ export function Marketplace() {
     <Page title="Integrations">
       <div className="grid">
         <Card title="REST API"><Badge kind="good">Available</Badge><p>Connect any custom application.</p><a href="#/api-keys">Create a key</a></Card>
-        <Card title="Spreadsheets"><Badge kind="good">Available</Badge><p>Upload CSV or Excel files below.</p></Card>
+        <Card title="Spreadsheets"><Badge kind="good">Available</Badge><p>Upload your own CSV or Excel file.</p><a href="#/upload">Upload</a></Card>
         <Card title="Webhooks"><Badge kind="good">Available</Badge><p>Let another system push data to us.</p><a href="#/webhooks">Configure</a></Card>
         <Card title="Jewellery accounting template"><Badge kind="info">Template</Badge>
           <p>Starter mapping names for gold, silver, diamond and making charges. Review every ledger and tax rate with your accountant.</p>
@@ -87,7 +31,6 @@ export function Marketplace() {
         {choice.picker}
         {choice.id ? <MappingEditor key={choice.id} companyId={choice.id} presets={JEWELLERY} /> : <p>Connect a Tally company first.</p>}
       </Card>}
-      <FileImport />
     </Page>
   );
 }

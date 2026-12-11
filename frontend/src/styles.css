@@ -22,8 +22,8 @@ label.check { flex-direction:row; align-items:center; gap:9px; color:var(--text)
 
 .shell { min-height:100vh; }
 .shell nav { position:sticky; top:0; z-index:10; display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:10px 24px; background:var(--card); border-bottom:1px solid var(--line); box-shadow:var(--shadow); }
-.shell nav .brand, .shell nav > strong { margin-right:16px; }
-.shell nav a, .shell nav summary { color:var(--text); padding:7px 13px; border-radius:99px; font-size:15px; white-space:nowrap; }
+.shell nav .brand, .shell nav > strong { margin-right:8px; }
+.shell nav a, .shell nav summary { color:var(--text); padding:7px 10px; border-radius:99px; font-size:14px; white-space:nowrap; }
 .shell nav a:hover, .shell nav summary:hover { background:var(--info-bg); text-decoration:none; }
 .shell nav a.active { background:var(--accent); color:#fff; font-weight:600; }
 .shell nav details { position:relative; }
@@ -86,3 +86,8 @@ code { font-family:ui-monospace, Consolas, monospace; font-size:.92em; }
 .card .num { display:inline-grid; place-items:center; width:40px; height:40px; border-radius:13px; background:var(--grad); color:#fff; font-weight:700; margin-bottom:12px; }
 .foot { text-align:center; padding:24px 20px 40px; font-size:13px; }
 @media (max-width:860px) { .hero-body { grid-template-columns:1fr; } .hero h1 { font-size:34px; } }
+
+.tiles { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); margin-bottom:16px; }
+button.tile { display:flex; flex-direction:column; align-items:center; gap:6px; padding:18px; border-radius:18px; border:2px solid var(--line); }
+button.tile span { font-size:30px; } button.tile.on { border-color:var(--accent); background:var(--info-bg); color:var(--accent); }
+.matches { display:grid; gap:14px; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); margin-bottom:18px; }

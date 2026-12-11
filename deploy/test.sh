@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 sh gen-env.sh
 dc() { docker compose --env-file .env -f compose.local.yml --profile test "$@"; }
+docker build -q -t unimisk-tally-api:dev ../backend >/dev/null
 dc up -d db auth valkey api worker scheduler web sim
 for i in $(seq 1 90); do curl -fs http://127.0.0.1:8725/api/health >/dev/null && break; sleep 2; done
 docker build -q --target test -t unimisk-tally-api:test ../backend >/dev/null
