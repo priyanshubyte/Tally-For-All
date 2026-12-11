@@ -1,0 +1,12 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+frontend/dist/
+connector/**/bin/
+connector/**/obj/
+dist/
+*.log
+
+deploy/downloads/*.exe

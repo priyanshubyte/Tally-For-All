@@ -1,0 +1,81 @@
+# Application services for a Coolify "Docker Compose" service (see deploy/coolify/create.php).
+# Database and sign-in come from the Supabase service in the same Coolify project, reached over that
+# service's Docker network. Images are built on the server by deploy/build.sh.
+services:
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+
+  migrate:
+    image: unimisk-tally-api:dev
+    pull_policy: never
+    restart: "no"
+    exclude_from_hc: true
+    command: python -m app.migrate
+    networks: [default, supabase]
+    environment:
+      MIGRATE_DATABASE_URL: postgresql://postgres:${SUPABASE_DB_PASSWORD}@${SUPABASE_DB_HOST}:5432/postgres
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+
+  api:
+    image: unimisk-tally-api:dev
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 512m
+    networks: [default, supabase]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://tally_app:${APP_DB_PASSWORD}@${SUPABASE_DB_HOST}:5432/postgres
+      JWT_SECRET: ${SUPABASE_JWT_SECRET}
+      VALKEY_URL: redis://valkey:6379/0
+
+  worker:
+    image: unimisk-tally-api:dev
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 512m
+    networks: [default, supabase]
+    command: rq worker --url redis://valkey:6379/0
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://tally_app:${APP_DB_PASSWORD}@${SUPABASE_DB_HOST}:5432/postgres
+      JWT_SECRET: ${SUPABASE_JWT_SECRET}
+      VALKEY_URL: redis://valkey:6379/0
+
+  scheduler:
+    image: unimisk-tally-api:dev
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 256m
+    networks: [default, supabase]
+    command: python -m app.tasks
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://tally_app:${APP_DB_PASSWORD}@${SUPABASE_DB_HOST}:5432/postgres
+      JWT_SECRET: ${SUPABASE_JWT_SECRET}
+      VALKEY_URL: redis://valkey:6379/0
+
+  web:
+    image: unimisk-tally-web:dev
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 128m
+    depends_on: [api]
+    networks: [default, supabase]
+    ports: ["127.0.0.1:8720:80"]
+    environment:
+      AUTH_HOST: ${SUPABASE_KONG_HOST}:8000
+      AUTH_PATH: /auth/v1/
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+
+networks:
+  supabase:
+    external: true
+    name: SUPABASE_NETWORK_PLACEHOLDER

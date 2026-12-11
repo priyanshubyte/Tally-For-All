@@ -1,0 +1,9 @@
+# Compiles the Windows installer on Linux: Wine (Debian packages) + Inno Setup (official release).
+FROM debian:trixie-slim
+RUN dpkg --add-architecture i386 && apt-get update \
+ && apt-get install -y --no-install-recommends wine wine32:i386 wine64 xvfb xauth ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL -o /tmp/is.exe https://github.com/jrsoftware/issrc/releases/download/is-6_4_3/innosetup-6.4.3.exe \
+ && sha256sum /tmp/is.exe \
+ && xvfb-run -a sh -c 'wine /tmp/is.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\\IS; wineserver -w' \
+ && test -f /root/.wine/drive_c/IS/ISCC.exe && rm /tmp/is.exe

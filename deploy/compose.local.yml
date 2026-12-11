@@ -1,0 +1,112 @@
+# Self-contained development and test stack: local Supabase (Postgres + Auth), the app,
+# the Tally SIMULATOR and a connector pointed at it. Everything binds to 127.0.0.1.
+name: unimisk-tally-dev
+
+x-app: &app
+  image: unimisk-tally-api:dev
+  restart: unless-stopped
+  mem_limit: 512m
+  environment:
+    DATABASE_URL: postgresql://tally_app:${APP_DB_PASSWORD}@db:5432/postgres
+    JWT_SECRET: ${JWT_SECRET}
+    VALKEY_URL: redis://valkey:6379/0
+
+services:
+  db:
+    image: supabase/postgres:15.8.1.085
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./db-roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 3s
+      retries: 60
+
+  auth:
+    image: supabase/gotrue:v2.186.0
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: http://localhost:8725/auth/v1
+      GOTRUE_SITE_URL: http://localhost:8725
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_PASSWORD_MIN_LENGTH: 10
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+
+  migrate:
+    image: unimisk-tally-api:dev
+    build: ../backend
+    command: python -m app.migrate
+    depends_on:
+      db: { condition: service_healthy }
+      auth: { condition: service_started }
+    environment:
+      MIGRATE_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+
+  api:
+    <<: *app
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  worker:
+    <<: *app
+    command: rq worker --url redis://valkey:6379/0
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  scheduler:
+    <<: *app
+    command: python -m app.tasks
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  web:
+    image: unimisk-tally-web:dev
+    build: { context: .., dockerfile: deploy/Dockerfile.web }
+    restart: unless-stopped
+    mem_limit: 128m
+    depends_on: [api, auth]
+    environment:
+      AUTH_HOST: auth:9999
+      AUTH_PATH: /
+      SUPABASE_ANON_KEY: ""
+    ports: ["127.0.0.1:8725:80"]
+
+  sim:
+    image: python:3.13-slim
+    profiles: [test]
+    command: python -u /sim/tally_sim.py
+    volumes: ["../simulator:/sim:ro"]
+    ports: ["127.0.0.1:8726:9000"]
+
+  connector:
+    image: mcr.microsoft.com/dotnet/runtime:10.0
+    profiles: [test]
+    # Shares the web container's network so the server is reachable as localhost.
+    network_mode: service:web
+    command: dotnet /app/utx-cli.dll run
+    environment:
+      UTX_HOME: /state
+    volumes:
+      - ../dist/cli:/app:ro
+      - connector:/state
+
+volumes:
+  db:
+  connector:

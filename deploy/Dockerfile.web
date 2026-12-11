@@ -1,0 +1,13 @@
+FROM node:24-alpine AS build
+WORKDIR /web
+COPY frontend/package*.json ./
+RUN npm install --no-audit --no-fund
+COPY frontend .
+RUN npm run build \
+ && mkdir -p dist/swagger \
+ && cp node_modules/swagger-ui-dist/swagger-ui-bundle.js node_modules/swagger-ui-dist/swagger-ui.css dist/swagger/
+
+FROM nginx:alpine
+COPY --from=build /web/dist /usr/share/nginx/html
+COPY deploy/nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY deploy/downloads /usr/share/nginx/html/downloads
